@@ -277,7 +277,11 @@ if (!gl) {
       drawLabel(document.querySelector('.dek'), titleAlpha);
     }
     if (cornerAlpha > 0.004) {
-      document.querySelectorAll('#corners .corner').forEach((el) => drawLabel(el, cornerAlpha));
+      const timerOn = document.body.classList.contains('has-timer');
+      document.querySelectorAll('#corners .corner').forEach((el) => {
+        if (timerOn && el.classList.contains('tl')) return;
+        drawLabel(el, cornerAlpha);
+      });
     }
     if (scrollAlpha > 0.004) {
       const liveTop = scroll.getBoundingClientRect().top;
@@ -3104,7 +3108,181 @@ void main() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') setOpen(false);
   });
+
+  setupTalkTimer(() => setOpen(false));
 })();
+
+function setupTalkTimer(closeMenu) {
+  const timer = document.getElementById('talk-timer');
+  const menuBtn = document.querySelector('.menu-timer');
+  if (!timer || !menuBtn) return;
+
+  const DURATION = 8 * 60 * 1000;
+  const ECHO = [
+    [58, 70, 255],
+    [120, 235, 185],
+    [255, 229, 138],
+    [255, 106, 61],
+    [255, 50, 66],
+  ];
+  const ECHO_LAG = [0.14, 0.28, 0.44, 0.64, 0.9];
+
+  const readout = timer.querySelector('.talk-readout');
+  const ctrl = timer.querySelector('.talk-ctrl');
+  const host = timer.querySelector('.talk-ghosts');
+  const clock = timer.querySelector('.talk-clock');
+  const ghosts = new Array(ECHO.length);
+  const echoes = ECHO_LAG.map(() => ({ y: null }));
+
+  for (let i = ECHO.length - 1; i >= 0; i--) {
+    const ghost = document.createElement('span');
+    ghost.className = 'talk-ghost';
+    ghost.style.color = `rgb(${ECHO[i][0]}, ${ECHO[i][1]}, ${ECHO[i][2]})`;
+    host.appendChild(ghost);
+    ghosts[i] = ghost;
+  }
+
+  let running = false;
+  let endsAt = 0;
+  let runId = 0;
+  let decayOn = false;
+  let decayLast = 0;
+  let shown = '8:00';
+
+  function formatTime(ms) {
+    const total = ms <= 0 ? 0 : Math.ceil(ms / 1000);
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  function render(ms) {
+    const label = formatTime(ms);
+    if (label === shown) return;
+    shown = label;
+    readout.textContent = label;
+  }
+
+  function endDecay() {
+    decayOn = false;
+    echoes.forEach((echo) => { echo.y = null; });
+    ghosts.forEach((ghost) => {
+      ghost.style.opacity = '0';
+      ghost.style.transform = 'translateY(0px)';
+    });
+  }
+
+  function decayFrame(now) {
+    if (!decayOn) return;
+    const dt = Math.min((now - decayLast) / 1000, 0.05);
+    decayLast = now;
+    const live = readout.getBoundingClientRect().top - clock.getBoundingClientRect().top;
+    let lead = live;
+    for (let i = 0; i < echoes.length; i++) {
+      if (echoes[i].y == null) echoes[i].y = live;
+      const follow = 1 - Math.exp(-dt / ECHO_LAG[i]);
+      echoes[i].y += (lead - echoes[i].y) * follow;
+      lead = echoes[i].y;
+    }
+    for (let i = 0; i < ghosts.length; i++) {
+      const lag = echoes[i].y - live;
+      const fall = Math.pow(1 - (i + 1) / (ghosts.length + 1), 0.85);
+      const seen = Math.min(1, Math.abs(lag) / 0.35);
+      ghosts[i].style.transform = `translateY(${(live + lag * 4.5).toFixed(2)}px)`;
+      ghosts[i].style.opacity = (fall * seen).toFixed(3);
+    }
+    requestAnimationFrame(decayFrame);
+  }
+
+  function startDecay() {
+    const label = readout.textContent;
+    ghosts.forEach((ghost) => { ghost.textContent = label; });
+    echoes.forEach((echo) => { echo.y = null; });
+    decayOn = true;
+    if (calm) {
+      ghosts.forEach((ghost, i) => {
+        const fall = Math.pow(1 - (i + 1) / (ghosts.length + 1), 0.85);
+        ghost.style.transform = `translateY(${(i + 1) * 4}px)`;
+        ghost.style.opacity = fall.toFixed(3);
+      });
+      return;
+    }
+    decayLast = performance.now();
+    requestAnimationFrame(decayFrame);
+  }
+
+  function tick(now) {
+    if (!running) return;
+    const left = endsAt - now;
+    if (left <= 0) {
+      ring();
+      return;
+    }
+    render(left);
+    if (!running) return;
+    runId = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    endDecay();
+    endsAt = performance.now() + DURATION;
+    running = true;
+    timer.classList.remove('is-stopped', 'is-ringing');
+    render(DURATION);
+    ctrl.setAttribute('aria-label', 'Stop timer');
+    runId = requestAnimationFrame(tick);
+  }
+
+  function halt() {
+    running = false;
+    cancelAnimationFrame(runId);
+    endDecay();
+    timer.classList.remove('is-ringing');
+    timer.classList.add('is-stopped');
+    ctrl.setAttribute('aria-label', 'Restart timer');
+  }
+
+  function ring() {
+    running = false;
+    render(0);
+    timer.classList.remove('is-stopped');
+    timer.classList.add('is-ringing');
+    ctrl.setAttribute('aria-label', 'Stop timer');
+    startDecay();
+  }
+
+  function hide() {
+    running = false;
+    cancelAnimationFrame(runId);
+    endDecay();
+    timer.classList.remove('is-ringing', 'is-stopped');
+    timer.hidden = true;
+    document.body.classList.remove('has-timer');
+    menuBtn.classList.remove('is-on');
+    menuBtn.setAttribute('aria-pressed', 'false');
+    shown = '';
+    render(DURATION);
+  }
+
+  function show() {
+    timer.hidden = false;
+    document.body.classList.add('has-timer');
+    menuBtn.classList.add('is-on');
+    menuBtn.setAttribute('aria-pressed', 'true');
+    start();
+  }
+
+  menuBtn.addEventListener('click', () => {
+    if (timer.hidden) show();
+    else hide();
+    closeMenu();
+  });
+
+  ctrl.addEventListener('click', () => {
+    if (running || timer.classList.contains('is-ringing')) halt();
+    else start();
+  });
+}
 
 function setupFooter() {
   const footer = document.querySelector('.site-footer');

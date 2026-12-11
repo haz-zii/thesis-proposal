@@ -1298,6 +1298,16 @@
     </nav>
   </footer>
 </div>
+<div class="talk-timer" id="talk-timer" hidden>
+  <span class="talk-clock">
+    <span class="talk-ghosts" aria-hidden="true"></span>
+    <span class="talk-readout">8:00</span>
+  </span>
+  <button class="talk-ctrl" type="button" aria-label="Stop timer">
+    <svg class="icon-stop" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.4" y="2.4" width="7.2" height="7.2" rx="0.5"/></svg>
+    <svg class="icon-restart" viewBox="0 0 12 12" aria-hidden="true"><path d="M9.35 4.2A3.65 3.65 0 1 0 9.6 7.15"/><path d="M9.5 1.75v2.5H7"/></svg>
+  </button>
+</div>
 <div class="site-menu">
   <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu-panel" aria-label="Menu">
     <span class="menu-lines" aria-hidden="true">
@@ -1307,6 +1317,7 @@
     </span>
   </button>
   <nav class="menu-panel" id="site-menu-panel" hidden>
+    <button class="menu-timer" type="button" aria-pressed="false">Timer</button>
     <a href="https://haz-zii.github.io/living_archive/living_archive/index.html" target="_blank" rel="noopener noreferrer">Living Archive</a>
     <a href="https://docs.google.com/spreadsheets/d/1kYIa8Ho1aYI7UwQniN7ZHliW7E0TjsfZ_Ai3B6WNuX0/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Excel sheet</a>
     <a href="https://www.hazuniverse.com" target="_blank" rel="noopener noreferrer">Haz | Portfolio</a>

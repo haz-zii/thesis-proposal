@@ -4587,19 +4587,158 @@ h1 {
   display: none;
 }
 
-.menu-panel a {
+.menu-panel a,
+.menu-panel button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: #f4f1ea;
   font-family: Commissioner, system-ui, sans-serif;
   font-size: 0.98rem;
   font-weight: 450;
   line-height: 1.3;
   letter-spacing: 0.01em;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .menu-panel a:hover,
-.menu-panel a:focus-visible {
+.menu-panel a:focus-visible,
+.menu-panel button:hover,
+.menu-panel button:focus-visible {
   opacity: 0.72;
+}
+
+.menu-timer.is-on::before {
+  content: "";
+  display: inline-block;
+  width: 0.42em;
+  height: 0.42em;
+  margin-right: 0.55em;
+  background: #00DF7F;
+  transform: translateY(-0.05em);
+}
+
+.talk-timer {
+  position: fixed;
+  z-index: 8;
+  top: var(--pad-top);
+  left: var(--pad-left);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--ink);
+  font-family: "Azeret Mono", ui-monospace, monospace;
+  font-size: clamp(0.68rem, 1.05vw, 0.78rem);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-shadow:
+    0 0 1px rgba(8, 6, 16, 0.95),
+    0 1px 10px rgba(8, 6, 16, 0.8);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.talk-timer[hidden] {
+  display: none;
+}
+
+body.has-timer .corner.tl {
+  visibility: hidden;
+}
+
+.talk-clock {
+  position: relative;
+}
+
+.talk-readout {
+  position: relative;
+  z-index: 1;
+  display: block;
+  white-space: nowrap;
+}
+
+.talk-timer.is-ringing .talk-readout {
+  animation: scroll-bounce 2.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .talk-timer.is-ringing .talk-readout {
+    animation: none;
+  }
+}
+
+.talk-ghosts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.talk-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  white-space: nowrap;
+  text-shadow: none;
+}
+
+.talk-ctrl {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.talk-ctrl svg {
+  width: 8px;
+  height: 8px;
+  display: block;
+  filter: drop-shadow(0 1px 1px rgba(8, 6, 16, 0.85));
+}
+
+.talk-ctrl .icon-stop {
+  fill: currentColor;
+}
+
+.talk-ctrl .icon-restart {
+  display: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.talk-timer.is-stopped .icon-stop {
+  display: none;
+}
+
+.talk-timer.is-stopped .icon-restart {
+  display: block;
+}
+
+.talk-ctrl:hover,
+.talk-ctrl:focus-visible {
+  opacity: 0.72;
+}
+
+.talk-ctrl:focus-visible,
+.menu-timer:focus-visible {
+  outline: 1px solid rgba(244, 241, 234, 0.75);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
