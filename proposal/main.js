@@ -1740,6 +1740,9 @@ void main() {
   let dist = 3.5;
   let drag = null;
   let held = false;
+  let userMoved = false;
+  const pointers = new Map();
+  let pinch = null;
   let running = false;
   let geometry = null;
   let framed = false;
@@ -1850,10 +1853,7 @@ void main() {
     const bw = gl.drawingBufferWidth;
     const bh = gl.drawingBufferHeight;
     if (bw < 2 || bh < 2) return;
-    if (step) {
-      yaw += 0.003;
-      if (pitch < 0.4) pitch += (0.88 - pitch) * 0.04;
-    }
+    if (step && !userMoved) yaw += 0.003;
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cx = Math.cos(pitch);
@@ -1896,7 +1896,7 @@ void main() {
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, count);
     if (canvas.dataset.model !== 'ready') mark('ready');
-    if (!framed && stage.clientWidth > 100) frameShot();
+    if (!framed && !userMoved && stage.clientWidth > 100) frameShot();
   }
 
   function frameShot() {
@@ -1942,27 +1942,80 @@ void main() {
     wake();
   }
 
+  function clampPitch(value) {
+    return Math.max(-3.05, Math.min(3.05, value));
+  }
+
+  function setDist(next) {
+    dist = Math.min(7.2, Math.max(1.55, next));
+    userMoved = true;
+    paint(false);
+    wake();
+  }
+
+  function pointerGap() {
+    const points = [...pointers.values()];
+    if (points.length < 2) return 0;
+    return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    try { canvas.setPointerCapture(event.pointerId); } catch (error) { /* drag still tracks on the canvas */ }
+    if (pointers.size >= 2) {
+      drag = null;
+      held = true;
+      pinch = { gap: pointerGap(), dist };
+      stage.classList.add('is-dragging');
+      present();
+      return;
+    }
     held = true;
+    userMoved = true;
     drag = { x: event.clientX, y: event.clientY, yaw, pitch };
     stage.classList.add('is-dragging');
-    canvas.setPointerCapture(event.pointerId);
     present();
   });
   canvas.addEventListener('pointermove', (event) => {
+    if (pointers.has(event.pointerId)) {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (pinch && pointers.size >= 2) {
+      const gap = pointerGap();
+      if (pinch.gap > 8 && gap > 8) setDist(pinch.dist * (pinch.gap / gap));
+      return;
+    }
     if (!drag) return;
     yaw = drag.yaw + (event.clientX - drag.x) * 0.01;
-    pitch = Math.max(-1.1, Math.min(1.2, drag.pitch + (event.clientY - drag.y) * 0.01));
+    pitch = clampPitch(drag.pitch + (event.clientY - drag.y) * 0.01);
     paint(false);
   });
-  const release = () => {
+  const release = (event) => {
+    if (event && event.pointerId != null) pointers.delete(event.pointerId);
+    if (pointers.size >= 2) {
+      pinch = { gap: pointerGap(), dist };
+      return;
+    }
+    pinch = null;
+    if (pointers.size === 1) {
+      const only = [...pointers.values()][0];
+      drag = { x: only.x, y: only.y, yaw, pitch };
+      held = true;
+      return;
+    }
     held = false;
     drag = null;
     stage.classList.remove('is-dragging');
+    paint(false);
     wake();
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+    setDist(dist * Math.exp(delta * 0.0016));
+  }, { passive: false });
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
     running = false;
