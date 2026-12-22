@@ -364,18 +364,27 @@ if (!gl) {
     setTimeout(() => scroll.classList.add('is-on'), STEP * 2);
   }
 
+  addEventListener('resize', size);
+
+  const mouseHero = matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
+  if (calm || !mouseHero) revealTexts();
+
+  function fromMouse(e) {
+    if (e.pointerType === 'mouse') return true;
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') return false;
+    return mouseHero;
+  }
+
   addEventListener('pointermove', (e) => {
+    if (!fromMouse(e)) return;
     aim(e);
     if (!e.movementX && !e.movementY) return;
     revealTexts();
   });
   addEventListener('pointerdown', (e) => {
-    aim(e);
+    if (fromMouse(e)) aim(e);
     revealTexts();
   });
-  addEventListener('resize', size);
-
-  if (calm) revealTexts();
 
   size();
 
@@ -385,8 +394,10 @@ if (!gl) {
     last = t;
 
     if (!moved && !calm) {
-      tx = W * (0.58 + 0.12 * Math.sin(t * 0.18));
-      ty = H * (0.58 + 0.14 * Math.sin(t * 0.27));
+      const padX = Math.min(W * 0.42, R * 0.78);
+      const padY = Math.min(H * 0.42, R * 0.78);
+      tx = W * 0.5 + (W * 0.5 - padX) * Math.sin(t * 0.46);
+      ty = H * 0.5 + (H * 0.5 - padY) * Math.cos(t * 0.33);
     }
 
     const pull = 0.9;
@@ -497,6 +508,12 @@ function spanRange(value, start, end) {
   return Math.min(1, Math.max(0, (value - start) / (end - start)));
 }
 
+function mobileSectionLead(section) {
+  if (!section || !matchMedia('(max-width: 800px)').matches) return 0;
+  const lead = section.firstElementChild;
+  return lead && lead.classList.contains('chapter-break') ? lead.offsetHeight : 0;
+}
+
 function easeInOut(value) {
   const t = Math.min(1, Math.max(0, value));
   return t * t * (3 - 2 * t);
@@ -506,7 +523,8 @@ const LINE_STOPS = [0, 12.5, 25, 37.5, 50, 62.5, 75, 87.5, 100];
 const LINE_DELAY = 400;
 const LINE_MS = 2000;
 
-function paintLine(chapter, amount) {
+function paintLineMask(line, amount) {
+  if (!line) return;
   const feather = 0.42;
   const stops = LINE_STOPS.map((percent) => {
     const place = percent / 100;
@@ -514,9 +532,12 @@ function paintLine(chapter, amount) {
     return `rgba(0,0,0,${alpha.toFixed(3)}) ${percent}%`;
   });
   const mask = `linear-gradient(90deg, ${stops.join(',')})`;
-  const line = chapter.querySelector('.chapter-line');
   line.style.webkitMaskImage = mask;
   line.style.maskImage = mask;
+}
+
+function paintLine(chapter, amount) {
+  paintLineMask(chapter.querySelector('.chapter-line'), amount);
 }
 
 function markCount(nodes, amount) {
@@ -563,10 +584,200 @@ leadChapters.forEach((chapter) => {
   }
 });
 
+const chapterBreaks = [...document.querySelectorAll('.chapter-break')];
+const breakIntro = new WeakMap();
+
+function splitBreakTitle(title) {
+  const chars = [...title.textContent];
+  title.textContent = '';
+  chars.forEach((char) => {
+    if (char === ' ') {
+      title.appendChild(document.createTextNode(' '));
+      return;
+    }
+    const span = document.createElement('span');
+    span.className = 'char';
+    span.textContent = char;
+    if (calm) span.classList.add('is-on');
+    title.appendChild(span);
+  });
+}
+
+chapterBreaks.forEach((block) => {
+  const title = block.querySelector('.chapter-break-title');
+  if (title) splitBreakTitle(title);
+  paintLineMask(block.querySelector('.chapter-line'), calm ? 1 : 0);
+});
+
+function updateChapterBreaks(now) {
+  if (!matchMedia('(max-width: 800px)').matches) return false;
+  const viewH = document.documentElement.clientHeight || window.innerHeight;
+  let waiting = false;
+  chapterBreaks.forEach((block) => {
+    const rect = block.getBoundingClientRect();
+    const entered = rect.top < viewH * 0.72 && rect.bottom > viewH * 0.18;
+    if (entered && !breakIntro.has(block)) breakIntro.set(block, now);
+    if (rect.bottom < 0 || rect.top > viewH) breakIntro.delete(block);
+
+    const started = breakIntro.get(block);
+    let intro = 0;
+    if (calm) intro = 1;
+    else if (started != null) intro = Math.min(1, (now - started) / 1700);
+    if (rect.top < 0 && rect.bottom > viewH * 0.35) intro = 1;
+
+    const letterP = Math.min(1, intro / 0.62);
+    const lineElapsed = started == null ? 0 : now - started - LINE_DELAY;
+    const lineP = calm ? 1 : easeInOut(lineElapsed / LINE_MS);
+    markCount(block.querySelectorAll('.chapter-break-title .char'), calm ? 1 : letterP);
+    paintLineMask(block.querySelector('.chapter-line'), intro >= 1 && started == null && rect.top < 0 ? 1 : lineP);
+    if (!calm && started != null && now - started < LINE_DELAY + LINE_MS + 200) waiting = true;
+  });
+  return waiting;
+}
+
 let chapterTicking = false;
 let rulerActive = 'thesis-question';
 
+const rulerRow = rulerNav.querySelector('.ruler-row');
+const mobileRuler = matchMedia('(max-width: 800px)');
+let rulerX = 0;
+let rulerVX = 0;
+let rulerAnim = 0;
+let rulerDragging = false;
+let rulerSkipClick = false;
+let rulerCarouselHold = false;
+let rulerHoldId = null;
+let rulerHoldTimer = 0;
+let rulerDrag = null;
+
+function isMobileRuler() {
+  return mobileRuler.matches;
+}
+
+function rulerIndexOf(id) {
+  return Math.max(0, rulerItems.findIndex((item) => item.dataset.section === id));
+}
+
+function rulerViewWidth() {
+  const visual = window.visualViewport ? visualViewport.width : 0;
+  const client = document.documentElement.clientWidth || 0;
+  const nav = rulerNav.clientWidth || 0;
+  const widths = [visual, client, nav].filter((value) => value > 0);
+  return widths.length ? Math.min(...widths) : nav;
+}
+
+function rulerOffsetFor(index) {
+  const item = rulerItems[index];
+  if (!item) return 0;
+  return rulerViewWidth() / 2 - (item.offsetLeft + item.offsetWidth / 2);
+}
+
+function applyRulerTransform(x, stretch) {
+  rulerX = x;
+  if (!isMobileRuler()) {
+    rulerRow.style.transform = '';
+    rulerNav.style.transform = '';
+    return;
+  }
+  rulerRow.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+  const scale = stretch == null ? 1 : stretch;
+  rulerNav.style.transform = Math.abs(scale - 1) < 0.001 ? '' : `scaleX(${scale.toFixed(4)})`;
+}
+
+function lightRulerIndex(index) {
+  rulerItems.forEach((item, i) => item.classList.toggle('is-lit', i === index));
+}
+
+function nearestRulerIndex(x) {
+  let best = 0;
+  let bestDist = Infinity;
+  rulerItems.forEach((item, index) => {
+    const dist = Math.abs(rulerOffsetFor(index) - x);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = index;
+    }
+  });
+  return best;
+}
+
+function stopRulerAnim() {
+  if (!rulerAnim) return;
+  cancelAnimationFrame(rulerAnim);
+  rulerAnim = 0;
+}
+
+function snapRulerTo(index, sling) {
+  if (!isMobileRuler()) {
+    applyRulerTransform(0, 1);
+    return;
+  }
+  stopRulerAnim();
+  const target = rulerOffsetFor(index);
+  if (calm) {
+    rulerVX = 0;
+    applyRulerTransform(target, 1);
+    return;
+  }
+  let x = rulerX;
+  let v = sling ? rulerVX : 0;
+  let stretch = sling ? 1.12 : 1.04;
+  let last = performance.now();
+  const stiffness = sling ? 0.2 : 0.16;
+  const damping = sling ? 0.7 : 0.78;
+
+  function tick(now) {
+    const dt = Math.min(32, now - last) / 16.67;
+    last = now;
+    v = (v + (target - x) * stiffness * dt) * Math.pow(damping, dt);
+    x += v * dt;
+    stretch += (1 - stretch) * Math.min(1, 0.18 * dt);
+    rulerVX = v;
+    applyRulerTransform(x, stretch);
+    if (Math.abs(target - x) < 0.35 && Math.abs(v) < 0.35) {
+      rulerVX = 0;
+      rulerAnim = 0;
+      const settled = rulerOffsetFor(index);
+      applyRulerTransform(settled, 1);
+      return;
+    }
+    rulerAnim = requestAnimationFrame(tick);
+  }
+
+  rulerAnim = requestAnimationFrame(tick);
+}
+
+function holdRulerCarousel(id) {
+  rulerCarouselHold = true;
+  rulerHoldId = id;
+  clearTimeout(rulerHoldTimer);
+}
+
+function releaseRulerCarouselSoon() {
+  clearTimeout(rulerHoldTimer);
+  rulerHoldTimer = setTimeout(() => {
+    rulerCarouselHold = false;
+    rulerHoldId = null;
+  }, 220);
+}
+
+function goToRulerSection(id) {
+  const section = document.getElementById(id);
+  if (!section) return;
+  const top = section.getBoundingClientRect().top + window.scrollY;
+  if (isMobileRuler()) {
+    holdRulerCarousel(id);
+    clearTimeout(rulerHoldTimer);
+    rulerHoldTimer = setTimeout(() => {
+      rulerCarouselHold = false;
+      rulerHoldId = null;
+    }, 900);
+  }
+  window.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
+}
+
 function setRulerActive(id) {
+  if (rulerCarouselHold && rulerHoldId && id !== rulerHoldId) return;
   if (id === rulerActive) return;
   rulerActive = id;
   rulerItems.forEach((item) => {
@@ -574,6 +785,9 @@ function setRulerActive(id) {
     item.classList.toggle('is-current', on);
     item.setAttribute('aria-current', on ? 'true' : 'false');
   });
+  if (isMobileRuler() && !rulerDragging && !rulerCarouselHold) {
+    snapRulerTo(rulerIndexOf(id), true);
+  }
 }
 
 rulerItems.forEach((item) => {
@@ -581,10 +795,23 @@ rulerItems.forEach((item) => {
   item.addEventListener('pointerleave', () => item.classList.remove('is-hover'));
   item.addEventListener('click', (event) => {
     event.preventDefault();
-    const section = document.getElementById(item.dataset.section);
-    if (!section) return;
-    const top = section.getBoundingClientRect().top + window.scrollY;
-    window.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
+    if (rulerSkipClick) {
+      rulerSkipClick = false;
+      return;
+    }
+    const id = item.dataset.section;
+    if (isMobileRuler()) {
+      const index = rulerIndexOf(id);
+      lightRulerIndex(index);
+      rulerActive = id;
+      rulerItems.forEach((entry) => {
+        const on = entry.dataset.section === id;
+        entry.classList.toggle('is-current', on);
+        entry.setAttribute('aria-current', on ? 'true' : 'false');
+      });
+      snapRulerTo(index, true);
+    }
+    goToRulerSection(id);
   });
 });
 
@@ -612,13 +839,168 @@ function updateRuler() {
   rulerNav.classList.toggle('is-live', shown > 0.72);
 }
 
+function setupMobileRuler() {
+  if (!rulerRow) return;
+
+  function recenter(sling) {
+    if (!isMobileRuler()) {
+      stopRulerAnim();
+      rulerDragging = false;
+      rulerNav.classList.remove('is-dragging');
+      rulerItems.forEach((item) => item.classList.remove('is-lit'));
+      applyRulerTransform(0, 1);
+      return;
+    }
+    if (rulerDragging) return;
+    snapRulerTo(rulerIndexOf(rulerActive), sling);
+  }
+
+  function endDrag(event) {
+    if (!rulerDrag || (event && event.pointerId !== rulerDrag.id)) return;
+    const dragged = rulerDrag.moved;
+    const velocity = rulerDrag.vx;
+    rulerDrag = null;
+    rulerDragging = false;
+    rulerNav.classList.remove('is-dragging');
+    if (!dragged) {
+      rulerItems.forEach((item) => item.classList.remove('is-lit'));
+      return;
+    }
+    rulerSkipClick = true;
+    rulerVX = velocity;
+    const flick = Math.abs(velocity) > 1.4 ? velocity * 5.5 : 0;
+    const index = nearestRulerIndex(rulerX + flick);
+    const id = rulerItems[index].dataset.section;
+    lightRulerIndex(index);
+    rulerItems.forEach((item) => {
+      const on = item.dataset.section === id;
+      item.classList.toggle('is-current', on);
+      item.setAttribute('aria-current', on ? 'true' : 'false');
+    });
+    rulerActive = id;
+    snapRulerTo(index, true);
+    goToRulerSection(id);
+    setTimeout(() => {
+      rulerItems.forEach((item) => item.classList.remove('is-lit'));
+    }, 420);
+  }
+
+  rulerNav.addEventListener('pointerdown', (event) => {
+    if (!isMobileRuler() || !rulerNav.classList.contains('is-live')) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    stopRulerAnim();
+    rulerDrag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startOffset: rulerX,
+      lastX: event.clientX,
+      lastT: performance.now(),
+      vx: 0,
+      trail: [{ x: event.clientX, t: performance.now() }],
+      moved: false,
+      axis: null,
+    };
+    try { rulerNav.setPointerCapture(event.pointerId); } catch (error) { /* drag still tracks on the nav */ }
+  });
+
+  rulerNav.addEventListener('pointermove', (event) => {
+    if (!rulerDrag || event.pointerId !== rulerDrag.id) return;
+    const dx = event.clientX - rulerDrag.startX;
+    const dy = event.clientY - rulerDrag.startY;
+    if (!rulerDrag.axis) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      rulerDrag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (rulerDrag.axis === 'y') return;
+      rulerDragging = true;
+      rulerNav.classList.add('is-dragging');
+    }
+    if (rulerDrag.axis !== 'x') return;
+    event.preventDefault();
+    rulerDrag.moved = true;
+    const now = performance.now();
+    rulerDrag.trail.push({ x: event.clientX, t: now });
+    rulerDrag.trail = rulerDrag.trail.filter((point) => now - point.t < 90);
+    const oldest = rulerDrag.trail[0];
+    const span = Math.max(16, now - oldest.t);
+    rulerDrag.vx = (event.clientX - oldest.x) / span * 16.67;
+    rulerDrag.lastX = event.clientX;
+    rulerDrag.lastT = now;
+    const min = rulerOffsetFor(rulerItems.length - 1);
+    const max = rulerOffsetFor(0);
+    let next = rulerDrag.startOffset + dx;
+    if (next > max) next = max + (next - max) * 0.34;
+    if (next < min) next = min + (next - min) * 0.34;
+    const stretch = 1 + Math.min(0.1, Math.abs(dx) * 0.00055);
+    applyRulerTransform(next, stretch);
+    lightRulerIndex(nearestRulerIndex(next));
+  });
+
+  rulerNav.addEventListener('pointerup', endDrag);
+  rulerNav.addEventListener('pointercancel', endDrag);
+
+  addEventListener('scroll', () => {
+    if (rulerCarouselHold) releaseRulerCarouselSoon();
+  }, { passive: true });
+
+  addEventListener('resize', () => recenter(false));
+  mobileRuler.addEventListener('change', () => recenter(false));
+  if (document.fonts) document.fonts.ready.then(() => recenter(false));
+  recenter(false);
+}
+
+setupMobileRuler();
+
 function clampNum(min, value, max) {
   return Math.max(min, Math.min(max, value));
+}
+
+function placeIdeasMobile(chapter, shown) {
+  const side = chapter.querySelector('.argument-side');
+  if (!side) return;
+  const screen = document.documentElement.clientHeight || window.innerHeight;
+  chapter.style.setProperty('--body', '1');
+  chapter.style.setProperty('--body-shift', '0');
+  side.style.left = '';
+  side.style.right = '';
+  side.style.top = '';
+  side.style.width = '';
+  side.style.setProperty('--spread', '1');
+
+  const lead = side.querySelector('.argument-lead');
+  const bulletsOn = shown > screen * 0.28;
+  lead.style.opacity = bulletsOn ? spanRange(shown, screen * 0.28, screen * 0.42).toFixed(3) : '0';
+
+  const points = [...side.querySelectorAll('.argument-point')];
+  points.forEach((point, index) => {
+    point.classList.toggle('is-on', bulletsOn);
+    point.querySelector('.point-title').classList.toggle('is-on', bulletsOn);
+    point.style.width = '';
+    point.style.transform = '';
+    const copy = point.querySelector('.point-copy');
+    if (!copy) return;
+    const openAt = screen * (0.62 + index * 0.48);
+    const desc = bulletsOn ? easeInOut(spanRange(shown, openAt, openAt + screen * 0.34)) : 0;
+    copy.style.opacity = desc.toFixed(3);
+    copy.style.gridTemplateRows = `${desc.toFixed(3)}fr`;
+    const inner = copy.querySelector('.point-copy-inner');
+    if (inner) inner.style.transform = `translateY(${((1 - desc) * -18).toFixed(1)}px)`;
+    point.querySelectorAll('.point-head, .point-text').forEach((node) => {
+      node.style.minHeight = '';
+    });
+  });
+
+  const list = side.querySelector('.argument-points');
+  list.style.height = '';
 }
 
 function placeIdeas(chapter, shown) {
   const side = chapter.querySelector('.argument-side');
   if (!side) return;
+  if (matchMedia('(max-width: 800px)').matches) {
+    placeIdeasMobile(chapter, shown);
+    return;
+  }
   const sticky = side.parentElement;
   const vw = sticky.clientWidth;
   const vh = sticky.clientHeight;
@@ -1295,8 +1677,9 @@ function placeFallArticle(section) {
   const slides = [...track.children];
   const row = article.querySelector('.fall-actions');
   const label = row.querySelector('.fall-action-label');
+  const mobileFall = matchMedia('(max-width: 800px)').matches;
   const travel = Math.max(1, carousel.offsetHeight - stick.offsetHeight);
-  const pin = parseFloat(getComputedStyle(stick).top) || screen * 0.22;
+  const pin = mobileFall ? 0 : (parseFloat(getComputedStyle(stick).top) || screen * 0.22);
   const raw = spanRange(-carousel.getBoundingClientRect().top + pin, 0, travel);
   view.style.opacity = spanRange(raw, 0.11, 0.17).toFixed(3);
   const last = slides.length - 1;
@@ -1306,6 +1689,7 @@ function placeFallArticle(section) {
   const local = Math.min(1, Math.max(0, scaled - index));
   const slideT = index >= last ? 0 : easeInOut(spanRange(local, 0.86, 1));
   const settle = easeInOut(spanRange(raw, 0.76, 1));
+  if (mobileFall) view.style.opacity = (spanRange(raw, 0.11, 0.17) * (1 - settle)).toFixed(3);
   const next = Math.min(last, index + 1);
   const active = slideT < 0.45 ? index : next;
   const shown = slideT > 0.02 ? next : index;
@@ -1313,11 +1697,26 @@ function placeFallArticle(section) {
     slide.classList.toggle('is-active', slideIndex === active);
     slide.classList.toggle('is-waiting', slideIndex > shown);
     if (slideIndex !== last) slide.style.visibility = '';
+    if (mobileFall) {
+      const passing = slideIndex === index || slideIndex === next;
+      slide.style.opacity = passing ? '' : '0';
+    } else {
+      slide.style.opacity = '';
+    }
   });
   const x = slides[index].offsetLeft * (1 - slideT) + slides[next].offsetLeft * slideT;
   const open = Math.max(slides[index].offsetWidth, slides[active].offsetWidth);
-  view.style.width = `${Math.ceil(open * 1.2)}px`;
-  track.style.transform = `translate3d(${-x}px, 0, 0)`;
+  if (mobileFall) {
+    view.style.width = '100%';
+    const viewW = view.clientWidth || document.documentElement.clientWidth;
+    const fromCenter = (viewW - slides[index].offsetWidth) / 2;
+    const toCenter = (viewW - slides[next].offsetWidth) / 2;
+    const shift = fromCenter * (1 - slideT) + toCenter * slideT;
+    track.style.transform = `translate3d(${(shift - x).toFixed(1)}px, 0, 0)`;
+  } else {
+    view.style.width = `${Math.ceil(open * 1.2)}px`;
+    track.style.transform = `translate3d(${-x}px, 0, 0)`;
+  }
   const cancelSlide = slides[last];
   let flyer = article.querySelector('.fall-flyer');
   if (!flyer) {
@@ -1327,6 +1726,7 @@ function placeFallArticle(section) {
     article.appendChild(flyer);
   }
   row.style.opacity = settle.toFixed(3);
+  stick.classList.toggle('is-grouped', mobileFall && settle > 0.2);
   if (settle <= 0) {
     flyer.from = null;
     flyer.style.opacity = '0';
@@ -1424,10 +1824,17 @@ function updateChapters(now) {
   copyChapters.forEach((chapter) => {
     const rect = chapter.getBoundingClientRect();
     const side = chapter.querySelector('.argument-side');
-    const shown = Math.max(0, -rect.top);
+    const shown = Math.max(0, -rect.top - mobileSectionLead(chapter));
     if (!side) {
       markCount(chapter.querySelectorAll('.chapter-body .word'), spanRange(shown, window.innerHeight * 0.1, window.innerHeight * 1.3));
       if (chapter.id === 'fall-semester') placeFall(chapter, shown);
+      return;
+    }
+    if (matchMedia('(max-width: 800px)').matches) {
+      const viewH = document.documentElement.clientHeight || window.innerHeight;
+      const visible = rect.top < viewH * 0.88 && rect.bottom > viewH * 0.12;
+      markCount(chapter.querySelectorAll('.chapter-body .word'), visible ? 1 : 0);
+      placeIdeas(chapter, shown);
       return;
     }
     const earlyP = Math.min(1, shown / (window.innerHeight * 2.6));
@@ -1449,10 +1856,67 @@ function updateChapters(now) {
   const waiting = leadChapters.some((chapter) => {
     const started = chapterIntro.get(chapter);
     return started != null && now - started < LINE_DELAY + LINE_MS + 200;
-  });
+  }) || updateChapterBreaks(now);
   updateRuler();
   if (waiting) requestAnimationFrame(updateChapters);
   else chapterTicking = false;
+}
+
+function explainWords(body) {
+  const inner = body.querySelector('.ref-explain-inner') || body;
+  return inner._words || [...inner.querySelectorAll('.word')];
+}
+
+function visibleExplainSpan(words) {
+  let top = Infinity;
+  let bottom = -Infinity;
+  words.forEach((word) => {
+    if (!word.classList.contains('is-on')) return;
+    top = Math.min(top, word.offsetTop);
+    bottom = Math.max(bottom, word.offsetTop + word.offsetHeight);
+  });
+  if (!Number.isFinite(top)) return null;
+  return { top, bottom, height: bottom - top };
+}
+
+function refOffsetY(frame, viewportY) {
+  return frame.offsetTop + (viewportY - frame.getBoundingClientRect().top);
+}
+
+function stackExplainLines(body, reverse) {
+  const inner = body.querySelector('.ref-explain-inner') || body;
+  if (inner.dataset.stacked === (reverse ? 'up' : 'down')) return;
+  const words = inner._words || [...inner.querySelectorAll('.word')];
+  if (!words.length) return;
+  inner._words = words;
+  words.forEach((word) => {
+    word.style.display = 'inline';
+  });
+  const lines = [];
+  let line = [];
+  let lineTop = null;
+  words.forEach((word) => {
+    const top = word.offsetTop;
+    if (lineTop == null || Math.abs(top - lineTop) < 3) {
+      line.push(word);
+      if (lineTop == null) lineTop = top;
+    } else {
+      lines.push(line);
+      line = [word];
+      lineTop = top;
+    }
+  });
+  if (line.length) lines.push(line);
+  const ordered = reverse ? lines.slice().reverse() : lines;
+  inner.textContent = '';
+  ordered.forEach((group, lineIndex) => {
+    group.forEach((word, wordIndex) => {
+      inner.appendChild(word);
+      if (wordIndex < group.length - 1) inner.appendChild(document.createTextNode(' '));
+    });
+    if (lineIndex < ordered.length - 1) inner.appendChild(document.createElement('br'));
+  });
+  inner.dataset.stacked = reverse ? 'up' : 'down';
 }
 
 function updateRefs() {
@@ -1460,7 +1924,7 @@ function updateRefs() {
   if (!section || calm) return;
   const rect = section.getBoundingClientRect();
   const screen = window.innerHeight;
-  const shown = Math.max(0, -rect.top);
+  const shown = Math.max(0, -rect.top - mobileSectionLead(section));
   const early = screen * 3.8;
   const lift = easeInOut(spanRange(shown, early * 0.04, early * 0.2));
   const explainP = spanRange(shown, early * 0.24, early * 0.9);
@@ -1476,6 +1940,20 @@ function updateRefs() {
   section.style.setProperty('--bridge-out', bridgeOut.toFixed(4));
   markCount(section.querySelectorAll('.refs-bridge .word'), spanRange(shown, bridgeStart, bridgeStart + screen * 1.05));
   const bookStart = bridgeStart + screen * 1.68;
+  const mobileBook = matchMedia('(max-width: 800px)').matches;
+  const bookIn = mobileBook
+    ? easeInOut(spanRange(shown, bookStart, bookStart + screen * 0.42))
+    : 1;
+  const bookShrink = mobileBook
+    ? easeInOut(spanRange(shown, bookStart + screen * 0.78, bookStart + screen * 1.42))
+    : 1;
+  const bookCopy = mobileBook
+    ? easeInOut(spanRange(shown, bookStart + screen * 1.38, bookStart + screen * 1.56))
+    : 1;
+  section.style.setProperty('--book-in', bookIn.toFixed(4));
+  section.style.setProperty('--book-shrink', bookShrink.toFixed(4));
+  section.style.setProperty('--book-copy', bookCopy.toFixed(4));
+  const textLead = mobileBook ? screen * 1.6 : screen * 0.34;
   [
     '.refs-book-cover',
     '.refs-book-title',
@@ -1487,25 +1965,67 @@ function updateRefs() {
   ].forEach((selector, index) => {
     const el = section.querySelector(selector);
     if (!el) return;
-    const start = bookStart + screen * 0.34 * index;
+    const start = index === 0 ? bookStart : bookStart + textLead + screen * 0.34 * (index - 1);
     const duration = selector.endsWith('desc') ? 0.18 : 0.1;
     const pop = easeInOut(spanRange(shown, start, start + screen * duration));
     el.style.setProperty('--pop', pop.toFixed(4));
   });
-  const copyStart = bookStart + screen * 2.6;
+  const copyStart = bookStart + screen * (mobileBook ? 3.85 : 2.6);
   const copyOut = easeInOut(spanRange(shown, copyStart, copyStart + screen * 0.42));
   section.style.setProperty('--copy-out', copyOut.toFixed(4));
   const turnStart = copyStart + screen * 0.2;
   section.style.setProperty('--turn', spanRange(shown, turnStart, turnStart + screen * 0.12).toFixed(4));
   markCount(section.querySelectorAll('.refs-turn .word'), spanRange(shown, turnStart, turnStart + screen * 1.05));
-  section.querySelectorAll('.ref-explain').forEach((body) => {
-    markCount(body.querySelectorAll('.word'), spanRange(explainP, 0, 0.72));
+  const stackedRefs = matchMedia('(max-width: 800px)').matches;
+  section.querySelectorAll('.ref-explain').forEach((body, index) => {
     const frame = body.parentElement.querySelector('.ref-frame');
     const frameTop = frame.offsetTop;
     const frameHeight = frame.offsetHeight;
+    const rise = easeInOut(spanRange(explainP, 0.14, 1));
+    if (stackedRefs) {
+      const inner = body.querySelector('.ref-explain-inner');
+      if (inner) {
+        inner.style.fontSize = '';
+        inner.style.lineHeight = '';
+        inner.style.transform = 'none';
+      }
+      stackExplainLines(body, index === 0);
+      const words = explainWords(body);
+      const reveal = spanRange(explainP, 0, 0.72);
+      markCount(words, reveal);
+      const textHeight = (inner || body).offsetHeight;
+      const gap = 14;
+      const fromTop = index === 0;
+      const span = visibleExplainSpan(words);
+      const viewH = document.documentElement.clientHeight;
+      const readableTop = refOffsetY(frame, 68);
+      const readableBottom = refOffsetY(frame, viewH - 36);
+      const holdTop = (() => {
+        if (!span) return fromTop ? frameTop - gap : frameTop + frameHeight + gap;
+        if (fromTop) {
+          const fitTop = frameTop - gap - span.bottom;
+          const newestLimit = readableTop - span.top;
+          return Math.max(fitTop, newestLimit);
+        }
+        const fitTop = frameTop + frameHeight + gap - span.top;
+        const newestLimit = readableBottom - span.bottom;
+        return Math.min(fitTop, newestLimit);
+      })();
+      const endTop = fromTop ? frameTop + frameHeight + gap : frameTop - textHeight - gap;
+      const after = reveal >= 1 ? easeInOut(spanRange(explainP, 0.72, 1)) : 0;
+      const textTop = holdTop + (endTop - holdTop) * after;
+      const clipTop = fromTop ? Math.min(readableTop - 8, textTop - 8) : frameTop;
+      const clipBottom = fromTop ? frameTop + frameHeight : Math.max(readableBottom + 8, frameTop + frameHeight + textHeight + 36);
+      body.style.transform = 'none';
+      body.style.overflow = 'hidden';
+      body.style.top = `${clipTop}px`;
+      body.style.height = `${Math.max(0, clipBottom - clipTop)}px`;
+      if (inner) inner.style.transform = `translate3d(0, ${(textTop - clipTop).toFixed(1)}px, 0)`;
+      return;
+    }
+    markCount(body.querySelectorAll('.word'), spanRange(explainP, 0, 0.72));
     const textHeight = body.offsetHeight;
     const endShift = frameHeight / 2 + textHeight / 2;
-    const rise = easeInOut(spanRange(explainP, 0.14, 1));
     const y = 18 * (1 - rise) - endShift * rise;
     body.style.top = `${frameTop + frameHeight}px`;
     body.style.transform = `translate3d(0, ${y}px, 0)`;
@@ -1534,8 +2054,9 @@ function placeObjectives() {
   const copy = section.querySelector('.objectives-copy');
   if (!stick || !copy) return;
   const screen = window.innerHeight;
-  const travel = Math.max(1, section.offsetHeight - screen);
-  const shown = spanRange(-section.getBoundingClientRect().top + screen * 0.2, 0, travel);
+  const breakLead = mobileSectionLead(section);
+  const travel = Math.max(1, section.offsetHeight - breakLead - screen);
+  const shown = spanRange(-section.getBoundingClientRect().top - breakLead + screen * 0.2, 0, travel);
   markCount(copy.querySelectorAll('.objectives-open .word'), spanRange(shown, 0.02, 0.24));
 
   const room = Math.max(1, stick.clientHeight - copy.offsetTop - 36);
@@ -2477,8 +2998,9 @@ function placeTimeline() {
 
   const spec = TIMELINE_SPEC;
   const total = timelineUnits(spec);
-  const travel = Math.max(1, section.offsetHeight - window.innerHeight);
-  const scrolled = Math.min(1, Math.max(0, -section.getBoundingClientRect().top / travel));
+  const breakLead = mobileSectionLead(section);
+  const travel = Math.max(1, section.offsetHeight - breakLead - window.innerHeight);
+  const scrolled = Math.min(1, Math.max(0, (-section.getBoundingClientRect().top - breakLead) / travel));
   const u = scrolled * total;
   const spans = timelinePhaseSpans(spec);
   const morphStart = spec.calendarHold;
@@ -2675,6 +3197,7 @@ function onScroll() {
   updateRuler();
   updateRefs();
   placeTimeline();
+  updateChapterBreaks(performance.now());
   if (!chapterTicking) {
     chapterTicking = true;
     requestAnimationFrame(updateChapters);
@@ -2714,6 +3237,13 @@ function setupReferences() {
   const section = document.getElementById('references');
   if (!section) return;
   section.querySelectorAll('.ref-explain, .refs-statement').forEach(splitWords);
+  section.querySelectorAll('.ref-explain').forEach((body) => {
+    if (body.querySelector('.ref-explain-inner')) return;
+    const inner = document.createElement('span');
+    inner.className = 'ref-explain-inner';
+    while (body.firstChild) inner.appendChild(body.firstChild);
+    body.appendChild(inner);
+  });
   updateRefs();
   const frames = [...section.querySelectorAll('.ref-frame')];
   const players = [];
@@ -3154,13 +3684,39 @@ void main() {
     else panel.setAttribute('hidden', '');
   }
 
+  function updateMenuShown() {
+    const brief = document.getElementById('brief');
+    const show = brief.getBoundingClientRect().top < window.innerHeight * 0.92;
+    menu.classList.toggle('is-shown', show);
+    menu.setAttribute('aria-hidden', show ? 'false' : 'true');
+    if (!show) setOpen(false);
+  }
+
+  function rippleBars() {
+    if (calm) return;
+    toggle.classList.remove('is-rippling');
+    void toggle.offsetWidth;
+    toggle.classList.add('is-rippling');
+  }
+
   toggle.addEventListener('click', () => {
+    rippleBars();
     setOpen(toggle.getAttribute('aria-expanded') !== 'true');
+  });
+
+  toggle.addEventListener('animationend', (event) => {
+    if (event.animationName === 'menu-line-bounce' && event.target === toggle.querySelector('.menu-line:last-child')) {
+      toggle.classList.remove('is-rippling');
+    }
   });
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') setOpen(false);
   });
+
+  addEventListener('scroll', updateMenuShown, { passive: true });
+  addEventListener('resize', updateMenuShown);
+  updateMenuShown();
 
   setupTalkTimer(() => setOpen(false));
 })();
